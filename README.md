@@ -83,16 +83,16 @@ $env:DB_PASSWORD = "<your-password>"
 
 ```powershell
 # Run unit and WebMvc tests (no running DB required)
-mvn test
+.\mvnw.cmd test        # macOS/Linux: ./mvnw test
 
 # Package executable JAR
-mvn -DskipTests package
+.\mvnw.cmd -DskipTests package
 
 # Start the application
 java -jar target/home-repair-service-hub-0.0.1-SNAPSHOT.jar
 ```
 
-*(If Maven is not on `PATH`, invoke the `mvn.cmd` binary inside your local Maven distribution or IDE Maven runner.)*
+The repository includes the Maven Wrapper (`mvnw`, `mvnw.cmd`, and `.mvn/wrapper`), configured for Maven `3.10.0`, so no global Maven installation is required.
 
 ## API Endpoints
 
