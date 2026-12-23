@@ -1,11 +1,15 @@
 package edu.sst.homerepairservicehub.service;
 
 import edu.sst.homerepairservicehub.dto.RepairRequestCreateRequest;
+import edu.sst.homerepairservicehub.dto.RepairRequestPageResponse;
 import edu.sst.homerepairservicehub.dto.RepairRequestPatchRequest;
 import edu.sst.homerepairservicehub.dto.RepairRequestReplaceRequest;
 import edu.sst.homerepairservicehub.dto.RepairRequestResponse;
 import edu.sst.homerepairservicehub.entity.CustomerProfile;
 import edu.sst.homerepairservicehub.entity.RepairRequest;
+import edu.sst.homerepairservicehub.exception.CustomerProfileNotFoundException;
+import edu.sst.homerepairservicehub.exception.InvalidRequestException;
+import edu.sst.homerepairservicehub.exception.RepairRequestNotFoundException;
 import edu.sst.homerepairservicehub.repository.CustomerProfileRepository;
 import edu.sst.homerepairservicehub.repository.RepairRequestRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -13,9 +17,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.http.HttpStatus;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.test.util.ReflectionTestUtils;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -46,7 +52,7 @@ class RepairRequestServiceTest {
     }
 
     @Test
-    void createPersistsListingUnderExistingOwner() {
+    void createPersistsListingUnderExistingOwnerAndAllowsEmptyTags() {
         CustomerProfile owner = profile(1L, "Sam Patel", "sam@example.test");
         when(customerProfileRepository.findById(1L)).thenReturn(Optional.of(owner));
         when(repairRequestRepository.saveAndFlush(any(RepairRequest.class)))
@@ -64,16 +70,23 @@ class RepairRequestServiceTest {
         );
 
         RepairRequestResponse response = service.create(createRequest);
-
         assertThat(response.id()).isEqualTo(10L);
         assertThat(response.title()).isEqualTo("Leaking kitchen tap");
         assertThat(response.description()).isEqualTo("Kitchen tap leaks at the base");
         assertThat(response.tags()).containsExactly("Plumbing", "kitchen");
         assertThat(response.ownerId()).isEqualTo(1L);
+
+        RepairRequestResponse noTags = service.create(new RepairRequestCreateRequest(
+                "Loose hinge",
+                "Cabinet hinge needs tightening",
+                List.of(),
+                1L
+        ));
+        assertThat(noTags.tags()).isEmpty();
     }
 
     @Test
-    void createThrowsNotFoundWhenOwnerMissing() {
+    void createThrowsCustomerProfileNotFoundWhenOwnerMissing() {
         when(customerProfileRepository.findById(404L)).thenReturn(Optional.empty());
 
         RepairRequestCreateRequest createRequest = new RepairRequestCreateRequest(
@@ -84,16 +97,41 @@ class RepairRequestServiceTest {
         );
 
         assertThatThrownBy(() -> service.create(createRequest))
-                .isInstanceOf(ResponseStatusException.class)
-                .extracting(ex -> ((ResponseStatusException) ex).getStatusCode())
-                .isEqualTo(HttpStatus.NOT_FOUND);
+                .isInstanceOf(CustomerProfileNotFoundException.class);
+    }
+
+    @Test
+    void findAllReturnsSortedPageResponse() {
+        CustomerProfile owner = profile(1L, "Sam Patel", "sam@example.test");
+        RepairRequest item = listing(10L, "Leaking kitchen tap", "Kitchen tap leaks at the base", Set.of("plumbing"), owner);
+        Pageable pageable = PageRequest.of(0, 10, Sort.by(Sort.Direction.ASC, "id"));
+        when(repairRequestRepository.findAll(pageable))
+                .thenReturn(new PageImpl<>(List.of(item), pageable, 1));
+
+        RepairRequestPageResponse response = service.findAll(0, 10);
+
+        assertThat(response.content()).hasSize(1);
+        assertThat(response.totalElements()).isEqualTo(1L);
+        assertThat(response.totalPages()).isEqualTo(1);
+        assertThat(response.first()).isTrue();
+        assertThat(response.last()).isTrue();
+    }
+
+    @Test
+    void findByIdThrowsNotFoundOrInvalidRequest() {
+        when(repairRequestRepository.findById(99L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.findById(99L))
+                .isInstanceOf(RepairRequestNotFoundException.class);
+        assertThatThrownBy(() -> service.findById(-1L))
+                .isInstanceOf(InvalidRequestException.class);
     }
 
     @Test
     void replaceUpdatesEditableFieldsAndPreservesId() {
         CustomerProfile owner1 = profile(1L, "Sam Patel", "sam@example.test");
         CustomerProfile owner2 = profile(2L, "Maya Lin", "maya@example.test");
-        RepairRequest existing = listing(10L, "Old title", "Old desc", Set.of("plumbing"), owner1);
+        RepairRequest existing = listing(10L, "Old title", "Old description", Set.of("plumbing"), owner1);
 
         when(repairRequestRepository.findById(10L)).thenReturn(Optional.of(existing));
         when(customerProfileRepository.findById(2L)).thenReturn(Optional.of(owner2));
@@ -115,7 +153,7 @@ class RepairRequestServiceTest {
     }
 
     @Test
-    void patchSingleFieldPreservesOtherFields() {
+    void patchPreservesOmittedFieldsClearsTagsAndAllowsNoOp() {
         CustomerProfile owner = profile(1L, "Sam Patel", "sam@example.test");
         RepairRequest existing = listing(
                 10L,
@@ -128,58 +166,75 @@ class RepairRequestServiceTest {
         when(repairRequestRepository.findById(10L)).thenReturn(Optional.of(existing));
         when(repairRequestRepository.saveAndFlush(existing)).thenReturn(existing);
 
-        RepairRequestPatchRequest patch = new RepairRequestPatchRequest();
-        patch.setDescription("Kitchen tap leaks steadily at the base");
+        RepairRequestPatchRequest patchDesc = new RepairRequestPatchRequest();
+        patchDesc.setDescription("Kitchen tap leaks steadily at the base");
+        RepairRequestResponse updated = service.patch(10L, patchDesc);
 
-        RepairRequestResponse response = service.patch(10L, patch);
+        assertThat(updated.title()).isEqualTo("Leaking kitchen tap");
+        assertThat(updated.description()).isEqualTo("Kitchen tap leaks steadily at the base");
+        assertThat(updated.tags()).containsExactly("plumbing");
+        assertThat(updated.ownerId()).isEqualTo(1L);
 
-        assertThat(response.id()).isEqualTo(10L);
-        assertThat(response.title()).isEqualTo("Leaking kitchen tap");
-        assertThat(response.description()).isEqualTo("Kitchen tap leaks steadily at the base");
-        assertThat(response.tags()).containsExactly("plumbing");
-        assertThat(response.ownerId()).isEqualTo(1L);
+        RepairRequestPatchRequest clearTags = new RepairRequestPatchRequest();
+        clearTags.setTags(List.of());
+        assertThat(service.patch(10L, clearTags).tags()).isEmpty();
+
+        RepairRequestPatchRequest noOp = new RepairRequestPatchRequest();
+        assertThat(service.patch(10L, noOp).title()).isEqualTo("Leaking kitchen tap");
     }
 
     @Test
-    void patchRejectsExplicitNullOwnerIdWithBadRequest() {
+    void patchRejectsExplicitNullFieldsWithFieldErrors() {
         CustomerProfile owner = profile(1L, "Sam Patel", "sam@example.test");
-        RepairRequest existing = listing(10L, "Leaking kitchen tap", "Desc", Set.of("plumbing"), owner);
+        RepairRequest existing = listing(10L, "Leaking kitchen tap", "Kitchen tap leaks", Set.of("plumbing"), owner);
         when(repairRequestRepository.findById(10L)).thenReturn(Optional.of(existing));
 
-        RepairRequestPatchRequest patch = new RepairRequestPatchRequest();
-        patch.setOwnerId(null);
+        RepairRequestPatchRequest nullOwner = new RepairRequestPatchRequest();
+        nullOwner.setOwnerId(null);
 
-        assertThatThrownBy(() -> service.patch(10L, patch))
-                .isInstanceOf(ResponseStatusException.class)
-                .extracting(ex -> ((ResponseStatusException) ex).getStatusCode())
-                .isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThatThrownBy(() -> service.patch(10L, nullOwner))
+                .isInstanceOf(InvalidRequestException.class)
+                .satisfies(ex -> assertThat(((InvalidRequestException) ex).getFieldErrors()).containsKey("ownerId"));
+
+        RepairRequestPatchRequest nullTags = new RepairRequestPatchRequest();
+        nullTags.setTags(null);
+
+        assertThatThrownBy(() -> service.patch(10L, nullTags))
+                .isInstanceOf(InvalidRequestException.class)
+                .satisfies(ex -> assertThat(((InvalidRequestException) ex).getFieldErrors()).containsKey("tags"));
     }
 
     @Test
-    void findByOwnerIdChecksOwnerExistsBeforeQueryingListings() {
+    void findByOwnerIdChecksOwnerExistsBeforeQueryingAndReturnsEmptyPageFlags() {
+        Pageable pageable = PageRequest.of(0, 10, Sort.by(Sort.Direction.ASC, "id"));
         when(customerProfileRepository.existsById(99L)).thenReturn(false);
 
-        assertThatThrownBy(() -> service.findByOwnerId(99L))
-                .isInstanceOf(ResponseStatusException.class)
-                .extracting(ex -> ((ResponseStatusException) ex).getStatusCode())
-                .isEqualTo(HttpStatus.NOT_FOUND);
-        verify(repairRequestRepository, never()).findByOwner_Id(99L);
+        assertThatThrownBy(() -> service.findByOwnerId(99L, 0, 10))
+                .isInstanceOf(CustomerProfileNotFoundException.class);
+        verify(repairRequestRepository, never()).findByOwner_Id(99L, pageable);
 
         when(customerProfileRepository.existsById(1L)).thenReturn(true);
-        when(repairRequestRepository.findByOwner_Id(1L)).thenReturn(List.of());
-        assertThat(service.findByOwnerId(1L)).isEmpty();
+        when(repairRequestRepository.findByOwner_Id(1L, pageable))
+                .thenReturn(new PageImpl<>(List.of(), pageable, 0));
+
+        RepairRequestPageResponse empty = service.findByOwnerId(1L, 0, 10);
+        assertThat(empty.content()).isEmpty();
+        assertThat(empty.totalElements()).isEqualTo(0L);
+        assertThat(empty.totalPages()).isEqualTo(0);
+        assertThat(empty.first()).isTrue();
+        assertThat(empty.last()).isTrue();
     }
 
     @Test
-    void searchByTagRejectsBlankInput() {
-        assertThatThrownBy(() -> service.searchByTag(" "))
-                .isInstanceOf(ResponseStatusException.class)
-                .extracting(ex -> ((ResponseStatusException) ex).getStatusCode())
-                .isEqualTo(HttpStatus.BAD_REQUEST);
+    void searchByTagValidatesInput() {
+        assertThatThrownBy(() -> service.searchByTag(" ", 0, 10))
+                .isInstanceOf(InvalidRequestException.class);
+        assertThatThrownBy(() -> service.searchByTag("x".repeat(41), 0, 10))
+                .isInstanceOf(InvalidRequestException.class);
     }
 
     private CustomerProfile profile(Long id, String name, String email) {
-        CustomerProfile profile = new CustomerProfile(name, email, "North", Set.of("north-district"));
+        CustomerProfile profile = new CustomerProfile(name, email, "North District", Set.of("north-district"));
         ReflectionTestUtils.setField(profile, "id", id);
         return profile;
     }

@@ -1,17 +1,18 @@
 package edu.sst.homerepairservicehub.controller;
 
+import edu.sst.homerepairservicehub.dto.RepairRequestPageResponse;
 import edu.sst.homerepairservicehub.dto.RepairRequestPatchRequest;
 import edu.sst.homerepairservicehub.dto.RepairRequestResponse;
+import edu.sst.homerepairservicehub.exception.CustomerProfileNotFoundException;
+import edu.sst.homerepairservicehub.exception.RepairRequestNotFoundException;
 import edu.sst.homerepairservicehub.service.RepairRequestService;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 
@@ -19,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -37,12 +39,12 @@ class RepairRequestControllerTest {
     private RepairRequestService repairRequestService;
 
     @Test
-    void createReturnsCreatedWithDtoBody() throws Exception {
+    void createReturnsCreatedWithDtoBodyAndAllowsEmptyTags() throws Exception {
         RepairRequestResponse created = new RepairRequestResponse(
                 10L,
                 "Leaking kitchen tap",
                 "Kitchen tap leaks at the base",
-                List.of("plumbing"),
+                List.of(),
                 1L
         );
         when(repairRequestService.create(any())).thenReturn(created);
@@ -53,34 +55,41 @@ class RepairRequestControllerTest {
                                 {
                                   "title": "Leaking kitchen tap",
                                   "description": "Kitchen tap leaks at the base",
-                                  "tags": ["plumbing"],
+                                  "tags": [],
                                   "ownerId": 1
                                 }
                                 """))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value(10))
                 .andExpect(jsonPath("$.title").value("Leaking kitchen tap"))
-                .andExpect(jsonPath("$.description").value("Kitchen tap leaks at the base"))
-                .andExpect(jsonPath("$.tags[0]").value("plumbing"))
+                .andExpect(jsonPath("$.tags").isEmpty())
                 .andExpect(jsonPath("$.ownerId").value(1));
     }
 
     @Test
-    void createReturnsBadRequestWhenTagsEmptyOrOwnerMissing() throws Exception {
+    void createRejectsInvalidFieldsWithStructuredErrorResponse() throws Exception {
         mockMvc.perform(post("/api/listings")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
-                                  "title": "Leaking kitchen tap",
-                                  "description": "Kitchen tap leaks at the base",
-                                  "tags": []
+                                  "title": "  x  ",
+                                  "description": " hi ",
+                                  "tags": ["%s"],
+                                  "ownerId": 0
                                 }
-                                """))
-                .andExpect(status().isBadRequest());
+                                """.formatted("t".repeat(41))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.errors.title").exists())
+                .andExpect(jsonPath("$.errors.description").exists())
+                .andExpect(jsonPath("$.errors['tags[0]']").exists())
+                .andExpect(jsonPath("$.errors.ownerId").exists());
+
+        verifyNoInteractions(repairRequestService);
     }
 
     @Test
-    void findByOwnerIdReturnsListingsOrNotFound() throws Exception {
+    void findAllFindByOwnerIdAndSearchReturnPagedResponsesAndValidateParams() throws Exception {
         RepairRequestResponse item = new RepairRequestResponse(
                 10L,
                 "Leaking kitchen tap",
@@ -88,30 +97,64 @@ class RepairRequestControllerTest {
                 List.of("plumbing"),
                 1L
         );
-        when(repairRequestService.findByOwnerId(1L)).thenReturn(List.of(item));
-        when(repairRequestService.findByOwnerId(99L))
-                .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Customer profile not found: 99"));
+        RepairRequestPageResponse singleItemPage = new RepairRequestPageResponse(
+                List.of(item), 0, 10, 1L, 1, true, true
+        );
+        RepairRequestPageResponse emptyPage = new RepairRequestPageResponse(
+                List.of(), 0, 10, 0L, 0, true, true
+        );
+        when(repairRequestService.findAll(0, 10)).thenReturn(singleItemPage);
+        when(repairRequestService.findByOwnerId(1L, 0, 10)).thenReturn(singleItemPage);
+        when(repairRequestService.findByOwnerId(99L, 0, 10))
+                .thenThrow(new CustomerProfileNotFoundException(99L));
+        when(repairRequestService.searchByTag("electrical", 0, 10)).thenReturn(emptyPage);
+
+        mockMvc.perform(get("/api/listings"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].id").value(10))
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.totalPages").value(1));
 
         mockMvc.perform(get("/api/listings/by-owner/1"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].id").value(10))
-                .andExpect(jsonPath("$[0].ownerId").value(1));
+                .andExpect(jsonPath("$.content[0].ownerId").value(1))
+                .andExpect(jsonPath("$.first").value(true))
+                .andExpect(jsonPath("$.last").value(true));
+
+        mockMvc.perform(get("/api/listings/by-owner/0"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.ownerId").exists());
 
         mockMvc.perform(get("/api/listings/by-owner/99"))
-                .andExpect(status().isNotFound());
-    }
-
-    @Test
-    void searchReturnsEmptyArrayWhenNoMatchesAndBadRequestWhenParamMissing() throws Exception {
-        when(repairRequestService.searchByTag("electrical")).thenReturn(List.of());
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.errors").isEmpty());
 
         mockMvc.perform(get("/api/listings/search").param("tag", "electrical"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$").isArray())
-                .andExpect(jsonPath("$").isEmpty());
+                .andExpect(jsonPath("$.content").isEmpty())
+                .andExpect(jsonPath("$.totalPages").value(0))
+                .andExpect(jsonPath("$.first").value(true))
+                .andExpect(jsonPath("$.last").value(true));
 
         mockMvc.perform(get("/api/listings/search"))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.tag").exists());
+    }
+
+    @Test
+    void findByIdValidatesPositiveIdAndReturnsNotFound() throws Exception {
+        when(repairRequestService.findById(99L))
+                .thenThrow(new RepairRequestNotFoundException(99L));
+
+        mockMvc.perform(get("/api/listings/0"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.id").exists());
+
+        mockMvc.perform(get("/api/listings/99"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.errors").isEmpty());
     }
 
     @Test
@@ -140,7 +183,7 @@ class RepairRequestControllerTest {
     }
 
     @Test
-    void patchTracksExplicitNullSeparatelyFromOmittedFields() throws Exception {
+    void patchTracksExplicitNullSeparatelyAndAllowsNoOp() throws Exception {
         RepairRequestResponse updated = new RepairRequestResponse(
                 10L,
                 "Leaking kitchen tap",
@@ -171,5 +214,10 @@ class RepairRequestControllerTest {
         assertThat(sent.getDescription()).isEqualTo("Updated description");
         assertThat(sent.isTitleProvided()).isFalse();
         assertThat(sent.isTagsProvided()).isFalse();
+
+        mockMvc.perform(patch("/api/listings/10")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isOk());
     }
 }
