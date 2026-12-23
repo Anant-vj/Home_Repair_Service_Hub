@@ -11,6 +11,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
+import org.springframework.validation.ObjectError;
+import org.springframework.validation.method.ParameterErrors;
 import org.springframework.validation.method.ParameterValidationResult;
 import org.springframework.web.HttpMediaTypeNotAcceptableException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
@@ -97,15 +99,30 @@ public class GlobalExceptionHandler {
             }
         } else if (ex instanceof HandlerMethodValidationException hmve) {
             for (ParameterValidationResult result : hmve.getParameterValidationResults()) {
-                String paramName = result.getMethodParameter().getParameterName();
-                if (paramName == null) {
-                    paramName = "parameter";
-                }
-                for (MessageSourceResolvable error : result.getResolvableErrors()) {
-                    String message = error.getDefaultMessage() != null
-                            ? error.getDefaultMessage()
-                            : "Invalid parameter value";
-                    errors.putIfAbsent(paramName, message);
+                if (result instanceof ParameterErrors parameterErrors) {
+                    for (FieldError fieldError : parameterErrors.getFieldErrors()) {
+                        String message = fieldError.getDefaultMessage() != null
+                                ? fieldError.getDefaultMessage()
+                                : "Invalid value";
+                        errors.putIfAbsent(fieldError.getField(), message);
+                    }
+                    for (ObjectError objectError : parameterErrors.getGlobalErrors()) {
+                        String message = objectError.getDefaultMessage() != null
+                                ? objectError.getDefaultMessage()
+                                : "Invalid request";
+                        errors.putIfAbsent(objectError.getObjectName(), message);
+                    }
+                } else {
+                    String paramName = result.getMethodParameter().getParameterName();
+                    if (paramName == null) {
+                        paramName = "parameter";
+                    }
+                    for (MessageSourceResolvable error : result.getResolvableErrors()) {
+                        String message = error.getDefaultMessage() != null
+                                ? error.getDefaultMessage()
+                                : "Invalid parameter value";
+                        errors.putIfAbsent(paramName, message);
+                    }
                 }
             }
             for (MessageSourceResolvable error : hmve.getCrossParameterValidationResults()) {
