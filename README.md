@@ -1,24 +1,23 @@
-# Home Repair Service Hub — Spring Boot Lab 02
+# Home Repair Service Hub — Spring Boot Lab 03
 
-Spring Boot REST API implementing the two persisted Lab 02 modules—**`CustomerProfile`** and **`RepairRequest`**—backed by PostgreSQL and DTO-based APIs.
+Spring Boot REST API extending **Lab 02** (`CustomerProfile` and `RepairRequest`) with strict Jakarta Bean Validation, database-backed pagination, custom exception classes, and centralized error handling backed by PostgreSQL.
 
 - **Application name:** `Home Repair Service Hub`
 - **Base package:** `edu.sst.homerepairservicehub`
 - **Entry point:** `edu.sst.homerepairservicehub.HomeRepairServiceHubApplication`
-- **Stack:** Java 21 target (verified on JDK 25.0.2), Spring Boot 4.1.2 (`webmvc`, `data-jpa`, `validation`), PostgreSQL 18, Maven
+- **Stack:** Java 21 target (verified on JDK 25.0.2), Spring Boot 4.1.2 (`webmvc`, `data-jpa`, `validation`), PostgreSQL 18, Maven Wrapper (`3.10.0`)
 
 ## Scope
 
-Included in Lab 02:
-- `CustomerProfile` (`/api/profiles`) and `RepairRequest` (`/api/listings`) modules with controller, service, JPA repository, entity, and DTO layers
-- Persisted many-to-one JPA relationship (`RepairRequest.owner` -> `CustomerProfile`)
-- Case-insensitive unique email enforcement and case-insensitive exact-tag JPQL searches returning distinct records
-- `PUT` full-state replacement and `PATCH` partial updates with explicit `null` detection
-- Postman collection at [`postman/Home_Repair_Service_Hub_Lab02.postman_collection.json`](postman/Home_Repair_Service_Hub_Lab02.postman_collection.json)
+Included in Lab 03:
+- Both Lab 02 modules (`CustomerProfile` at `/api/profiles`, `RepairRequest` at `/api/listings`) with all existing routes and method names preserved
+- Jakarta Bean Validation on request DTOs (including nested tag values and trimmed-length rules via `@TrimmedSize`), path variables (`id`, `ownerId`), and query parameters (`tag`, `page`, `size`)
+- Database-backed pagination with `Pageable` and `CustomerProfilePageResponse` / `RepairRequestPageResponse` across all five collection endpoints (sorted by `id ASC`)
+- Custom exceptions in `edu.sst.homerepairservicehub.exception` and centralized `@RestControllerAdvice` (`GlobalExceptionHandler`) returning structured `ErrorResponse` JSON (plus specific handlers preserving framework HTTP errors like `405` and `415`)
+- Updated Postman collection with `pm.test(...)` assertions on all 33 requests at [`postman/Home_Repair_Service_Hub_Lab03.postman_collection.json`](postman/Home_Repair_Service_Hub_Lab03.postman_collection.json)
 
-Explicitly out of scope for Lab 02 (left for later labs):
-- Provider accounts, quotes, bookings, private addresses, and job tracking
-- Authentication, pagination, and a global error handler (`@ControllerAdvice` / `@RestControllerAdvice` is intentionally omitted; errors use `ResponseStatusException` and Spring Boot's default error handling with `server.error.include-message=always`)
+Explicitly deferred to later labs:
+- Provider accounts, quotes, bookings, private addresses, job tracking, authentication, and authorization
 
 ## Project Structure
 
@@ -30,22 +29,34 @@ src/main/java/edu/sst/homerepairservicehub/
 │   └── RepairRequestController.java
 ├── dto/
 │   ├── CustomerProfileCreateRequest.java
+│   ├── CustomerProfilePageResponse.java
 │   ├── CustomerProfilePatchRequest.java
 │   ├── CustomerProfileReplaceRequest.java
 │   ├── CustomerProfileResponse.java
+│   ├── ErrorResponse.java
 │   ├── RepairRequestCreateRequest.java
+│   ├── RepairRequestPageResponse.java
 │   ├── RepairRequestPatchRequest.java
 │   ├── RepairRequestReplaceRequest.java
 │   └── RepairRequestResponse.java
 ├── entity/
 │   ├── CustomerProfile.java
 │   └── RepairRequest.java
+├── exception/
+│   ├── CustomerProfileNotFoundException.java
+│   ├── DuplicateCustomerProfileEmailException.java
+│   ├── GlobalExceptionHandler.java
+│   ├── InvalidRequestException.java
+│   └── RepairRequestNotFoundException.java
 ├── repository/
 │   ├── CustomerProfileRepository.java
 │   └── RepairRequestRepository.java
-└── service/
-    ├── CustomerProfileService.java
-    └── RepairRequestService.java
+├── service/
+│   ├── CustomerProfileService.java
+│   └── RepairRequestService.java
+└── validation/
+    ├── TrimmedSize.java
+    └── TrimmedSizeValidator.java
 ```
 
 ## Setup and Database Instructions
@@ -58,7 +69,7 @@ Ensure PostgreSQL is running on `localhost:5432`, then create the database:
 psql -h localhost -p 5432 -U postgres -c "CREATE DATABASE home_repair_service_hub;"
 ```
 
-Tables (`customer_profiles`, `customer_profile_tags`, `repair_requests`, `repair_request_tags`) are created and updated automatically by Hibernate (`spring.jpa.hibernate.ddl-auto=update`), with all records persisted across restarts.
+Tables (`customer_profiles`, `customer_profile_tags`, `repair_requests`, `repair_request_tags`) are created/updated automatically by Hibernate (`spring.jpa.hibernate.ddl-auto=update`). Unique profile emails are enforced in PostgreSQL via `uk_customer_profiles_email`.
 
 ### 2. Configure environment variables
 
@@ -70,14 +81,6 @@ Copy [`.env.example`](.env.example) as a reference and set environment variables
 | `DB_USERNAME` | `postgres` | Database user |
 | `DB_PASSWORD` | *(empty)* | Database password |
 | `SERVER_PORT` | `8080` | HTTP server port |
-
-PowerShell example:
-
-```powershell
-$env:DB_URL = "jdbc:postgresql://localhost:5432/home_repair_service_hub"
-$env:DB_USERNAME = "postgres"
-$env:DB_PASSWORD = "<your-password>"
-```
 
 ### 3. Build, test, and run
 
@@ -92,196 +95,131 @@ $env:DB_PASSWORD = "<your-password>"
 java -jar target/home-repair-service-hub-0.0.1-SNAPSHOT.jar
 ```
 
-The repository includes the Maven Wrapper (`mvnw`, `mvnw.cmd`, and `.mvn/wrapper`), configured for Maven `3.10.0`, so no global Maven installation is required.
+## Validation Rules
+
+| Field / Parameter | Rule |
+| --- | --- |
+| `name` (profile) / `title` (listing) | Required, nonblank, **2 to 100** chars after trimming |
+| `email` (profile) | Required, valid email format, at most **254** chars (untrimmed whitespace rejected) |
+| `description` (profile & listing) | Required, nonblank, **5 to 1000** chars after trimming |
+| `tags` (profile & listing) | Array required (`@NotNull`), **0 to 10** tags, each nonblank and **1 to 40** chars after trimming |
+| `ownerId` (listing create/replace) | Required, positive integer |
+| `id` / `ownerId` path variables | Positive integer (`<= 0` returns `400`; non-numeric returns `400`; valid missing ID returns `404`) |
+| `tag` search query param | Required, trimmed, nonblank, **1 to 40** chars |
+| `page` / `size` query params | `page` default `0` (min `0`); `size` default `10` (range `1` to `100`) |
+| `PATCH` body rules | Explicit `null` rejected (`400`) with field key; `tags: []` clears tags; omitted fields preserved; empty `{}` is a valid `200` no-op |
 
 ## API Endpoints
 
 ### `CustomerProfileController` (`/api/profiles`)
 
-| HTTP | Path | Java Method | Success | Common Errors |
+| HTTP | Path | Java Method | Return DTO | Validation |
 | --- | --- | --- | --- | --- |
-| `POST` | `/api/profiles` | `create` | `201 Created` | `400` invalid input, `409` duplicate email |
-| `GET` | `/api/profiles` | `findAll` | `200 OK` (`[]` if empty) | — |
-| `GET` | `/api/profiles/{id}` | `findById` | `200 OK` | `404` missing profile |
-| `PUT` | `/api/profiles/{id}` | `replace` | `200 OK` | `400` invalid input, `404` missing profile, `409` duplicate email |
-| `PATCH` | `/api/profiles/{id}` | `patch` | `200 OK` | `400` invalid input or explicit `null`, `404` missing profile, `409` duplicate email |
-| `GET` | `/api/profiles/search?tag=...` | `searchByTag` | `200 OK` (`[]` if no match) | `400` missing/blank `tag` |
+| `POST` | `/api/profiles` | `create` | `CustomerProfileResponse` (`201`) | `CreateRequest` |
+| `GET` | `/api/profiles` | `findAll` | `CustomerProfilePageResponse` (`200`) | `page`, `size` |
+| `GET` | `/api/profiles/{id}` | `findById` | `CustomerProfileResponse` (`200`) | Positive `id` |
+| `PUT` | `/api/profiles/{id}` | `replace` | `CustomerProfileResponse` (`200`) | Positive `id` + `ReplaceRequest` |
+| `PATCH` | `/api/profiles/{id}` | `patch` | `CustomerProfileResponse` (`200`) | Positive `id` + `PatchRequest` |
+| `GET` | `/api/profiles/search` | `searchByTag` | `CustomerProfilePageResponse` (`200`) | `tag`, `page`, `size` |
 
 ### `RepairRequestController` (`/api/listings`)
 
-| HTTP | Path | Java Method | Success | Common Errors |
+| HTTP | Path | Java Method | Return DTO | Validation |
 | --- | --- | --- | --- | --- |
-| `POST` | `/api/listings` | `create` | `201 Created` | `400` invalid input, `404` unknown `ownerId` |
-| `GET` | `/api/listings` | `findAll` | `200 OK` (`[]` if empty) | — |
-| `GET` | `/api/listings/{id}` | `findById` | `200 OK` | `404` missing listing |
-| `PUT` | `/api/listings/{id}` | `replace` | `200 OK` | `400` invalid input, `404` missing listing or owner |
-| `PATCH` | `/api/listings/{id}` | `patch` | `200 OK` | `400` invalid input or explicit `null`, `404` missing listing or owner |
-| `GET` | `/api/listings/search?tag=...` | `searchByTag` | `200 OK` (`[]` if no match) | `400` missing/blank `tag` |
-| `GET` | `/api/listings/by-owner/{ownerId}` | `findByOwnerId` | `200 OK` (`[]` if owner has no listings) | `404` unknown owner |
+| `POST` | `/api/listings` | `create` | `RepairRequestResponse` (`201`) | `CreateRequest` |
+| `GET` | `/api/listings` | `findAll` | `RepairRequestPageResponse` (`200`) | `page`, `size` |
+| `GET` | `/api/listings/{id}` | `findById` | `RepairRequestResponse` (`200`) | Positive `id` |
+| `PUT` | `/api/listings/{id}` | `replace` | `RepairRequestResponse` (`200`) | Positive `id` + `ReplaceRequest` |
+| `PATCH` | `/api/listings/{id}` | `patch` | `RepairRequestResponse` (`200`) | Positive `id` + `PatchRequest` |
+| `GET` | `/api/listings/search` | `searchByTag` | `RepairRequestPageResponse` (`200`) | `tag`, `page`, `size` |
+| `GET` | `/api/listings/by-owner/{ownerId}` | `findByOwnerId` | `RepairRequestPageResponse` (`200`) | Positive `ownerId`, `page`, `size` |
 
-## Sample Walkthrough (`Sam Patel` & `Leaking kitchen tap`)
+## Pagination and Error Response Formats
 
-Create customer profile (`201 Created`):
-
-```http
-POST /api/profiles
-Content-Type: application/json
-
-{
-  "name": "Sam Patel",
-  "email": "sam@example.test",
-  "description": "Customer in North District",
-  "tags": ["north-district"]
-}
-```
-
-Response:
+### Page DTOs (`CustomerProfilePageResponse`, `RepairRequestPageResponse`)
 
 ```json
 {
-  "id": 1,
-  "name": "Sam Patel",
-  "email": "sam@example.test",
-  "description": "Customer in North District",
-  "tags": ["north-district"]
+  "content": [
+    {
+      "id": 1,
+      "title": "Leaking kitchen tap",
+      "description": "Kitchen tap leaks at the base",
+      "tags": ["plumbing"],
+      "ownerId": 1
+    }
+  ],
+  "page": 0,
+  "size": 10,
+  "totalElements": 1,
+  "totalPages": 1,
+  "first": true,
+  "last": true
 }
 ```
 
-Create repair request under Sam Patel (`201 Created`):
+- When `totalElements == 0` (even if `page > 0`), `content` is `[]`, `totalPages` is `0`, and both `first` and `last` are `true`.
+- For an out-of-range page on a non-empty dataset, `content` is `[]` with accurate `totalElements`, `totalPages`, `first`, and `last`.
+- Repositories filter before pagination using explicit distinct `countQuery` expressions for `findDistinctByTag` and sort consistently by `id ASC`.
 
-```http
-POST /api/listings
-Content-Type: application/json
-
-{
-  "title": "Leaking kitchen tap",
-  "description": "Kitchen tap leaks at the base",
-  "tags": ["plumbing"],
-  "ownerId": 1
-}
-```
-
-Response:
+### `ErrorResponse` (`GlobalExceptionHandler`)
 
 ```json
 {
-  "id": 1,
-  "title": "Leaking kitchen tap",
-  "description": "Kitchen tap leaks at the base",
-  "tags": ["plumbing"],
-  "ownerId": 1
+  "status": 400,
+  "message": "Validation failed",
+  "path": "/api/profiles",
+  "errors": {
+    "name": "name must be between 2 and 100 characters after trimming",
+    "tags[1]": "each tag must be between 1 and 40 characters after trimming"
+  }
 }
 ```
 
-Find both records by mixed-case exact tag, then list by owner:
+Handled exceptions in `GlobalExceptionHandler`:
+- `handleCustomerProfileNotFound` (`CustomerProfileNotFoundException`) -> `404`
+- `handleRepairRequestNotFound` (`RepairRequestNotFoundException`) -> `404`
+- `handleDuplicateCustomerProfileEmail` (`DuplicateCustomerProfileEmailException`) -> `409`
+- `handleInvalidRequest` (`InvalidRequestException`) -> `400`
+- `handleBodyValidation` (`MethodArgumentNotValidException`) -> `400`
+- `handleParameterValidation` (`ConstraintViolationException`, `HandlerMethodValidationException`, unwrapping `ParameterErrors` so `PUT`/`PATCH` bodies return field-level keys) -> `400`
+- `handleMalformedRequest` (`HttpMessageNotReadableException`, `MethodArgumentTypeMismatchException`, `MissingServletRequestParameterException`) -> `400`
+- Framework HTTP error handlers preserving `405`, `415`, `406`, and `404` (`NoResourceFoundException`)
+- `catchAll` (`Exception`) -> `500` with safe message `"Internal server error"`, `errors: {}`, and server-side logging
 
-```http
-GET /api/profiles/search?tag=NoRtH-dIsTrIcT
-GET /api/listings/search?tag=PlUmBiNg
-GET /api/listings/by-owner/1
-```
+## Design Decisions
 
-Partial update (`PATCH`) modifying only `description` while preserving `name`, `email`, `tags`, and `id`:
-
-```http
-PATCH /api/profiles/1
-Content-Type: application/json
-
-{
-  "description": "Customer in North District (patched)"
-}
-```
-
-Explicit `null` in `PATCH` (rejected with `400 Bad Request`):
-
-```http
-PATCH /api/profiles/1
-Content-Type: application/json
-
-{
-  "name": null
-}
-```
-
-Full replacement (`PUT`) supplying all editable fields while preserving the generated `id`:
-
-```http
-PUT /api/listings/1
-Content-Type: application/json
-
-{
-  "title": "Leaking kitchen tap",
-  "description": "Kitchen tap leaks at the base",
-  "tags": ["plumbing"],
-  "ownerId": 1
-}
-```
-
-## DTO and Design Decisions
-
-- **Separate DTOs per operation:** Each module defines distinct `CreateRequest`, `ReplaceRequest`, `PatchRequest`, and `Response` DTOs in `edu.sst.homerepairservicehub.dto`. Entities never leave the service layer.
-- **Generated IDs stay read-only:** Request DTOs omit `id`, and entities do not expose `setId`, guaranteeing `PUT` and `PATCH` always preserve generated IDs.
-- **Foreign key exposure via `ownerId`:** `RepairRequest` stores a lazy `@ManyToOne(optional = false)` reference named `owner` (supporting `RepairRequestRepository.findByOwner_Id`), while DTOs expose only `ownerId`. `RepairRequestService.findByOwnerId` checks `customerProfileRepository.existsById(ownerId)` first and returns `404` for unknown owners.
-- **Email uniqueness and normalization:** Contact emails are trimmed and lowercased before persistence, backed by both `findByEmailIgnoreCase` checks in the service (excluding the current record ID on updates) and a unique database constraint (`uk_customer_profiles_email`). Duplicate emails return `409 Conflict`, including case-variant duplicates like `SAM@example.test`. Concurrent insert violations are caught via `saveAndFlush` + `DataIntegrityViolationException` and mapped to `409`.
-- **Tag normalization and JPQL search:** Tags are required (`@NotEmpty`), trimmed, bounded to 100 chars, and deduplicated case-insensitively while preserving the first-seen casing. Both repositories define `findDistinctByTag` with bound parameter `:tag`, `LOWER(t) = LOWER(:tag)` (complete-tag, case-insensitive match), and `SELECT DISTINCT`.
-- **Explicit `null` handling in `PATCH`:** Unlike plain records/POJOs where an omitted JSON field and an explicit `null` both deserialize to `null`, `CustomerProfilePatchRequest` and `RepairRequestPatchRequest` use setter-driven presence flags (`nameProvided`, `emailProvided`, `descriptionProvided`, `tagsProvided`, `titleProvided`, `ownerIdProvided`):
-  - **Omitted field:** flag stays `false`, existing value is preserved.
-  - **Explicit `null`:** Jackson invokes the setter, flag becomes `true` with value `null`, and the service rejects it with `400 Bad Request` because all domain fields are non-null.
-  - **Empty JSON `{}`:** no flags are set, returns `200 OK` with the record unchanged.
-- **Deterministic list ordering:** `findAll` sorts by `id ASC` (`Sort.by`), JPQL tag queries include `ORDER BY id`, and `findByOwnerId` sorts by `id` in the service so PostgreSQL row updates do not scramble response order.
-- **Unidirectional `@ManyToOne`:** `RepairRequest` owns the foreign key to `CustomerProfile` without a bidirectional `@OneToMany` collection, avoiding accidental cascading or serialization recursion while keeping the schema normalized.
-
-## Postman Request Checklist
-
-Import [`postman/Home_Repair_Service_Hub_Lab02.postman_collection.json`](postman/Home_Repair_Service_Hub_Lab02.postman_collection.json) (variables: `baseUrl`, `profileId`, `listingId`). It covers:
-
-- `POST /api/profiles` — create `Sam Patel` (`201`), duplicate mixed-case email (`409`), invalid input (`400`)
-- `GET /api/profiles`, `GET /api/profiles/{id}` (`200`), missing ID (`404`)
-- `GET /api/profiles/search` — mixed-case match (`200`), non-matching partial tag (`200 []`)
-- `PATCH /api/profiles/{id}` — single-field update (`200`), explicit `null` (`400`)
-- `PUT /api/profiles/{id}` — full replace preserving ID (`200`)
-- `POST /api/listings` — create `Leaking kitchen tap` (`201`), unknown owner (`404`), invalid input (`400`)
-- `GET /api/listings`, `GET /api/listings/{id}` (`200`), missing ID (`404`)
-- `GET /api/listings/search` — mixed-case match (`200`), non-matching partial tag (`200 []`)
-- `GET /api/listings/by-owner/{ownerId}` — existing owner (`200`), unknown owner (`404`)
-- `PATCH /api/listings/{id}` — single-field update (`200`), explicit `null` (`400`)
-- `PUT /api/listings/{id}` — full replace preserving ID (`200`)
+- **Trimmed-length Jakarta validation:** `@TrimmedSize` validates length *after trimming* so inputs like `" a "` (raw length 3, trimmed length 1) are rejected while `"  " + 100-char-name + "  "` is accepted and trimmed before saving.
+- **Explicit `null` vs omitted vs `[]` in `PATCH`:** Setter-driven presence flags distinguish omitted fields (preserved), explicit `null` (rejected with `400` and field key via `InvalidRequestException`), and `tags: []` (clears tags). Empty `{}` is a valid no-op returning `200`.
+- **`ParameterErrors` unwrapping in Spring Boot 4:** When a controller method combines a constrained `@PathVariable` with `@Valid @RequestBody`, Spring Framework 7 reports body field errors inside `HandlerMethodValidationException` as `ParameterErrors`. Unwrapping them ensures `PUT` and `PATCH` return exact field keys (`name`, `tags[1]`, etc.) instead of `request`.
+- **No crash endpoint in production:** `catchAll` is verified by simulating an unexpected `RuntimeException` in automated tests (`CustomerProfileControllerTest` and `GlobalExceptionHandlerTest`).
+- **Database uniqueness and rollback:** Email collisions are checked via `findByEmailIgnoreCase` and backed by `uk_customer_profiles_email` (translating `DataIntegrityViolationException` to `DuplicateCustomerProfileEmailException`). Failed transactional requests leave stored data unchanged.
 
 ## Verification Results
 
-### Automated tests (`mvn -o test`)
+### Automated tests (`.\mvnw.cmd -o test`)
 
-- **Result:** `29` run, `0` failures, `0` errors, `0` skipped (`BUILD SUCCESS`)
-  - `CustomerProfileControllerTest` (`@WebMvcTest`): `8` passed
+- **Result:** `38` run, `0` failures, `0` errors, `0` skipped (`BUILD SUCCESS`)
+  - `CustomerProfileControllerTest` (`@WebMvcTest`): `9` passed (including trimmed boundary, invalid nested tags, malformed JSON, `405`, `415`, and simulated unexpected `RuntimeException` -> safe `500`)
   - `RepairRequestControllerTest` (`@WebMvcTest`): `6` passed
-  - `CustomerProfileServiceTest` (Mockito): `8` passed
-  - `RepairRequestServiceTest` (Mockito): `7` passed
+  - `GlobalExceptionHandlerTest`: `3` passed (including `ConstraintViolationException`, `InvalidRequestException`, and `catchAll`)
+  - `CustomerProfileServiceTest`: `11` passed
+  - `RepairRequestServiceTest`: `9` passed
 
-### Live PostgreSQL API & restart verification (2026-12-19)
+### Live PostgreSQL & restart verification (2026-12-23)
 
 Ran against `target/home-repair-service-hub-0.0.1-SNAPSHOT.jar` connected to PostgreSQL 18 (`jdbc:postgresql://localhost:5432/home_repair_service_hub`):
 
-- **Result:** `28` passed, `0` failed (`total 28`)
-  - `POST /api/profiles` (`Sam Patel`) -> `201` (`id=1`, DTO fields verified)
-  - `POST /api/profiles` duplicate email (`SAM@example.test`) -> `409`
-  - `POST /api/profiles` invalid input -> `400`
-  - `GET /api/profiles` -> `200`, `GET /api/profiles/1` -> `200`, `GET /api/profiles/999999` -> `404`
-  - `GET /api/profiles/search?tag=NoRtH-dIsTrIcT` -> `200` (`matches=1`)
-  - `GET /api/profiles/search?tag=north` -> `200` (`body=[]`)
-  - `GET /api/profiles/search?tag=%20` -> `400`
-  - `POST /api/listings` (`Leaking kitchen tap`) -> `201` (`id=1`, `ownerId=1`, DTO fields verified)
-  - `POST /api/listings` unknown owner (`999999`) -> `404`
-  - `POST /api/listings` invalid input -> `400`
-  - `GET /api/listings` -> `200`, `GET /api/listings/1` -> `200`, `GET /api/listings/999999` -> `404`
-  - `GET /api/listings/search?tag=PlUmBiNg` -> `200` (`matches=1`)
-  - `GET /api/listings/search?tag=plumb` -> `200` (`body=[]`)
-  - `GET /api/listings/by-owner/1` -> `200` (`matches=1`)
-  - `GET /api/listings/by-owner/999999` -> `404`
-  - `PATCH /api/profiles/1` single field -> `200` (other fields preserved); `{"name":null}` -> `400`
-  - `PUT /api/profiles/1` full replace -> `200` (`id=1` preserved)
-  - `PATCH /api/listings/1` single field -> `200` (other fields preserved); `{"ownerId":null}` -> `400`
-  - `PUT /api/listings/1` full replace -> `200` (`id=1` preserved)
+- **Result:** `38` passed, `0` failed (`total 38`)
+  - Reused/verified `Sam Patel` (`id=1`) and `Leaking kitchen tap` (`id=1`); duplicate mixed-case email `SAM@example.test` -> `409`
+  - Invalid `POST`, `PUT`, and `PATCH` payloads (trimmed lengths, `>10` tags, blank nested `tags[1]`, explicit `null` `name`/`tags`/`ownerId`) -> `400` `ErrorResponse` with exact field keys
+  - Empty `PATCH` `{}` no-op -> `200`; `PATCH` `{"tags":[]}` cleared tags on both profile and listing -> `200`; `PUT` restored both -> `200`
+  - Invalid IDs (`0`, `-1`, `abc`), paging (`page=-1`, `size=101`), search tags (missing, blank, `>40` chars), malformed JSON -> `400`; `DELETE` -> `405`; `text/plain` -> `415`
+  - Missing profile, listing, and unknown owner lookups -> `404`
+  - All 5 paginated routes returned exact `PageResponse` shape (`total=1` for mixed-case `NoRtH-dIsTrIcT` and `PlUmBiNg`)
+  - Empty search (`page=2`) -> `{"content":[],"page":2,"size":10,"totalElements":0,"totalPages":0,"first":true,"last":true}`
+  - Out-of-range non-empty page (`page=5`) -> `{"content":[],"page":5,"size":10,"totalElements":1,"totalPages":1,"first":false,"last":true}`
   - **Restart persistence (stopped JVM, started fresh process):**
     - `GET /api/profiles/1` -> `200` `{"id":1,"name":"Sam Patel","email":"sam@example.test","description":"Customer in North District","tags":["north-district"]}`
     - `GET /api/listings/1` -> `200` `{"id":1,"title":"Leaking kitchen tap","description":"Kitchen tap leaks at the base","tags":["plumbing"],"ownerId":1}`
-    - `GET /api/listings/by-owner/1` -> `200` `[{"id":1,"title":"Leaking kitchen tap","description":"Kitchen tap leaks at the base","tags":["plumbing"],"ownerId":1}]`
+    - `GET /api/listings/search?tag=plumbing&page=0&size=10` -> `200` `{"content":[{"id":1,"title":"Leaking kitchen tap","description":"Kitchen tap leaks at the base","tags":["plumbing"],"ownerId":1}],"page":0,"size":10,"totalElements":1,"totalPages":1,"first":true,"last":true}`

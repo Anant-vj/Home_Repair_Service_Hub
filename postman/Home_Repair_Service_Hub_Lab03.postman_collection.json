@@ -1,0 +1,620 @@
+{
+  "info": {
+    "name": "Home Repair Service Hub - Lab 03",
+    "description": "Postman collection covering all Lab 03 CustomerProfile and RepairRequest endpoints: validation rules, pagination, custom exceptions, ErrorResponse structure, and HTTP framework errors.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080" },
+    { "key": "profileId", "value": "1" },
+    { "key": "listingId", "value": "1" }
+  ],
+  "item": [
+    {
+      "name": "Customer Profiles",
+      "item": [
+        {
+          "name": "Create Sam Patel (201)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.collectionVariables.set('profileId', body.id);",
+                  "pm.test('Has CustomerProfileResponse DTO fields', () => pm.expect(body).to.have.all.keys('id', 'name', 'email', 'description', 'tags'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/profiles",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Sam Patel\",\n  \"email\": \"sam@example.test\",\n  \"description\": \"Customer in North District\",\n  \"tags\": [\"north-district\"]\n}"
+            }
+          }
+        },
+        {
+          "name": "Create Duplicate Email Case-Insensitive (409)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 409', () => pm.response.to.have.status(409));",
+                  "const body = pm.response.json();",
+                  "pm.test('Has ErrorResponse shape', () => pm.expect(body).to.have.all.keys('status', 'message', 'path', 'errors'));",
+                  "pm.test('Empty errors map', () => pm.expect(body.errors).to.deep.equal({}));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/profiles",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Duplicate Sam\",\n  \"email\": \"SAM@example.test\",\n  \"description\": \"Duplicate email check\",\n  \"tags\": [\"north-district\"]\n}"
+            }
+          }
+        },
+        {
+          "name": "Create Invalid Profile Trimmed & Nested Tags (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "const errors = pm.response.json().errors;",
+                  "pm.test('Has field error keys', () => pm.expect(errors).to.include.all.keys('name', 'email', 'description', 'tags[1]'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/profiles",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \" a \",\n  \"email\": \"not-an-email\",\n  \"description\": \"hi\",\n  \"tags\": [\"ok\", \" \"]\n}"
+            }
+          }
+        },
+        {
+          "name": "Create Profile Malformed JSON (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Has ErrorResponse shape', () => pm.expect(pm.response.json()).to.have.all.keys('status', 'message', 'path', 'errors'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/profiles",
+            "body": { "mode": "raw", "raw": "{bad json" }
+          }
+        },
+        {
+          "name": "Create Profile Unsupported Media Type (415)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 415', () => pm.response.to.have.status(415));",
+                  "pm.test('Status field is 415', () => pm.expect(pm.response.json().status).to.equal(415));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "text/plain" }],
+            "url": "{{baseUrl}}/api/profiles",
+            "body": { "mode": "raw", "raw": "plain text" }
+          }
+        },
+        {
+          "name": "List Profiles Paged (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Has page DTO fields', () => pm.expect(body).to.have.all.keys('content', 'page', 'size', 'totalElements', 'totalPages', 'first', 'last'));"
+                ]
+              }
+            }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/profiles?page=0&size=10" }
+        },
+        {
+          "name": "List Profiles Negative Page (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Has page error', () => pm.expect(pm.response.json().errors).to.have.property('page'));"
+                ]
+              }
+            }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/profiles?page=-1&size=10" }
+        },
+        {
+          "name": "Get Profile By ID (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Has DTO keys', () => pm.expect(pm.response.json()).to.have.all.keys('id', 'name', 'email', 'description', 'tags'));"
+                ]
+              }
+            }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/profiles/{{profileId}}" }
+        },
+        {
+          "name": "Get Profile Invalid ID 0 (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Has id error', () => pm.expect(pm.response.json().errors).to.have.property('id'));"
+                ]
+              }
+            }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/profiles/0" }
+        },
+        {
+          "name": "Get Missing Profile (404)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 404', () => pm.response.to.have.status(404));",
+                  "pm.test('Has ErrorResponse shape', () => pm.expect(pm.response.json()).to.have.all.keys('status', 'message', 'path', 'errors'));"
+                ]
+              }
+            }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/profiles/999999" }
+        },
+        {
+          "name": "Delete Profile Method Not Allowed (405)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 405', () => pm.response.to.have.status(405));",
+                  "pm.test('Status field is 405', () => pm.expect(pm.response.json().status).to.equal(405));"
+                ]
+              }
+            }
+          ],
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/api/profiles/{{profileId}}" }
+        },
+        {
+          "name": "Search Profiles Mixed-Case Tag Paged (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Has page DTO fields', () => pm.expect(body).to.have.all.keys('content', 'page', 'size', 'totalElements', 'totalPages', 'first', 'last'));"
+                ]
+              }
+            }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/profiles/search?tag=NoRtH-dIsTrIcT&page=0&size=10" }
+        },
+        {
+          "name": "Search Profiles Missing Tag (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Has tag error', () => pm.expect(pm.response.json().errors).to.have.property('tag'));"
+                ]
+              }
+            }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/profiles/search" }
+        },
+        {
+          "name": "Patch Profile Empty No-Op (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": ["pm.test('Status is 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/profiles/{{profileId}}",
+            "body": { "mode": "raw", "raw": "{}" }
+          }
+        },
+        {
+          "name": "Patch Profile Explicit Null Rejected (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Has name error', () => pm.expect(pm.response.json().errors).to.have.property('name'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/profiles/{{profileId}}",
+            "body": { "mode": "raw", "raw": "{\n  \"name\": null\n}" }
+          }
+        },
+        {
+          "name": "Patch Profile Invalid Nested Tag (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Has tags[1] error', () => pm.expect(pm.response.json().errors).to.have.property('tags[1]'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/profiles/{{profileId}}",
+            "body": { "mode": "raw", "raw": "{\n  \"tags\": [\"ok\", \" \"]\n}" }
+          }
+        },
+        {
+          "name": "Patch Profile Clear Tags With [] (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Tags cleared', () => pm.expect(pm.response.json().tags).to.deep.equal([]));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/profiles/{{profileId}}",
+            "body": { "mode": "raw", "raw": "{\n  \"tags\": []\n}" }
+          }
+        },
+        {
+          "name": "Replace Profile Restore Full State (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Restored tag', () => pm.expect(pm.response.json().tags).to.include('north-district'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/profiles/{{profileId}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Sam Patel\",\n  \"email\": \"sam@example.test\",\n  \"description\": \"Customer in North District\",\n  \"tags\": [\"north-district\"]\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Repair Requests (Listings)",
+      "item": [
+        {
+          "name": "Create Leaking Kitchen Tap (201)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.collectionVariables.set('listingId', body.id);",
+                  "pm.test('Has RepairRequestResponse DTO fields', () => pm.expect(body).to.have.all.keys('id', 'title', 'description', 'tags', 'ownerId'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/listings",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Leaking kitchen tap\",\n  \"description\": \"Kitchen tap leaks at the base\",\n  \"tags\": [\"plumbing\"],\n  \"ownerId\": {{profileId}}\n}"
+            }
+          }
+        },
+        {
+          "name": "Create Listing Unknown Owner (404)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": ["pm.test('Status is 404', () => pm.response.to.have.status(404));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/listings",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Broken light switch\",\n  \"description\": \"Living room switch stopped working\",\n  \"tags\": [\"electrical\"],\n  \"ownerId\": 999999\n}"
+            }
+          }
+        },
+        {
+          "name": "Create Invalid Listing (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Has field errors', () => pm.expect(pm.response.json().errors).to.include.all.keys('title', 'description', 'ownerId'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/listings",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"x\",\n  \"description\": \"hi\",\n  \"tags\": [\"plumbing\"],\n  \"ownerId\": 0\n}"
+            }
+          }
+        },
+        {
+          "name": "List Listings Paged (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Has page DTO fields', () => pm.expect(pm.response.json()).to.have.all.keys('content', 'page', 'size', 'totalElements', 'totalPages', 'first', 'last'));"
+                ]
+              }
+            }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/listings?page=0&size=10" }
+        },
+        {
+          "name": "List Listings Size Out of Range (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Has size error', () => pm.expect(pm.response.json().errors).to.have.property('size'));"
+                ]
+              }
+            }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/listings?page=0&size=101" }
+        },
+        {
+          "name": "List Listings Out-of-Range Page (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Empty content with totals preserved', () => { pm.expect(body.content).to.deep.equal([]); pm.expect(body.last).to.equal(true); });"
+                ]
+              }
+            }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/listings?page=5&size=10" }
+        },
+        {
+          "name": "Get Listing By ID (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": ["pm.test('Status is 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/listings/{{listingId}}" }
+        },
+        {
+          "name": "Get Missing Listing (404)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": ["pm.test('Status is 404', () => pm.response.to.have.status(404));"]
+              }
+            }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/listings/999999" }
+        },
+        {
+          "name": "Search Listings Plumbing Mixed-Case (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Has page DTO fields', () => pm.expect(body).to.have.all.keys('content', 'page', 'size', 'totalElements', 'totalPages', 'first', 'last'));"
+                ]
+              }
+            }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/listings/search?tag=PlUmBiNg&page=0&size=10" }
+        },
+        {
+          "name": "Search Listings Empty Result Page 2 (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('No matches flags', () => { pm.expect(body.content).to.deep.equal([]); pm.expect(body.totalPages).to.equal(0); pm.expect(body.first).to.equal(true); pm.expect(body.last).to.equal(true); });"
+                ]
+              }
+            }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/listings/search?tag=nonexistent-tag&page=2&size=10" }
+        },
+        {
+          "name": "Find Listings By Existing Owner Paged (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Has page DTO fields', () => pm.expect(pm.response.json()).to.have.all.keys('content', 'page', 'size', 'totalElements', 'totalPages', 'first', 'last'));"
+                ]
+              }
+            }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/listings/by-owner/{{profileId}}?page=0&size=10" }
+        },
+        {
+          "name": "Find Listings By Unknown Owner (404)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": ["pm.test('Status is 404', () => pm.response.to.have.status(404));"]
+              }
+            }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/listings/by-owner/999999?page=0&size=10" }
+        },
+        {
+          "name": "Patch Listing Explicit Null OwnerId (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Has ownerId error', () => pm.expect(pm.response.json().errors).to.have.property('ownerId'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/listings/{{listingId}}",
+            "body": { "mode": "raw", "raw": "{\n  \"ownerId\": null\n}" }
+          }
+        },
+        {
+          "name": "Patch Listing Clear Tags With [] (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Tags cleared', () => pm.expect(pm.response.json().tags).to.deep.equal([]));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/listings/{{listingId}}",
+            "body": { "mode": "raw", "raw": "{\n  \"tags\": []\n}" }
+          }
+        },
+        {
+          "name": "Replace Listing Restore Full State (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Restored tag', () => pm.expect(pm.response.json().tags).to.include('plumbing'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/listings/{{listingId}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Leaking kitchen tap\",\n  \"description\": \"Kitchen tap leaks at the base\",\n  \"tags\": [\"plumbing\"],\n  \"ownerId\": {{profileId}}\n}"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
