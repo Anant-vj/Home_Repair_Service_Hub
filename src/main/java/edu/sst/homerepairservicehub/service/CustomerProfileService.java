@@ -1,17 +1,22 @@
 package edu.sst.homerepairservicehub.service;
 
 import edu.sst.homerepairservicehub.dto.CustomerProfileCreateRequest;
+import edu.sst.homerepairservicehub.dto.CustomerProfilePageResponse;
 import edu.sst.homerepairservicehub.dto.CustomerProfilePatchRequest;
 import edu.sst.homerepairservicehub.dto.CustomerProfileReplaceRequest;
 import edu.sst.homerepairservicehub.dto.CustomerProfileResponse;
 import edu.sst.homerepairservicehub.entity.CustomerProfile;
+import edu.sst.homerepairservicehub.exception.CustomerProfileNotFoundException;
+import edu.sst.homerepairservicehub.exception.DuplicateCustomerProfileEmailException;
+import edu.sst.homerepairservicehub.exception.InvalidRequestException;
 import edu.sst.homerepairservicehub.repository.CustomerProfileRepository;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -22,6 +27,17 @@ import java.util.Set;
 @Service
 public class CustomerProfileService {
 
+    private static final int NAME_MIN = 2;
+    private static final int NAME_MAX = 100;
+    private static final int EMAIL_MAX = 254;
+    private static final int DESCRIPTION_MIN = 5;
+    private static final int DESCRIPTION_MAX = 1000;
+    private static final int TAGS_MAX_COUNT = 10;
+    private static final int TAG_MIN = 1;
+    private static final int TAG_MAX = 40;
+    private static final int PAGE_SIZE_MIN = 1;
+    private static final int PAGE_SIZE_MAX = 100;
+
     private final CustomerProfileRepository customerProfileRepository;
 
     public CustomerProfileService(CustomerProfileRepository customerProfileRepository) {
@@ -30,9 +46,12 @@ public class CustomerProfileService {
 
     @Transactional
     public CustomerProfileResponse create(CustomerProfileCreateRequest request) {
-        String name = normalizeRequiredText(request.name(), "name", 150);
+        if (request == null) {
+            throw new InvalidRequestException("Request body must not be null");
+        }
+        String name = normalizeRequiredText(request.name(), "name", NAME_MIN, NAME_MAX);
         String email = normalizeEmail(request.email());
-        String description = normalizeRequiredText(request.description(), "description", 1000);
+        String description = normalizeRequiredText(request.description(), "description", DESCRIPTION_MIN, DESCRIPTION_MAX);
         Set<String> tags = normalizeTags(request.tags());
 
         ensureEmailAvailable(email, null);
@@ -43,26 +62,28 @@ public class CustomerProfileService {
     }
 
     @Transactional(readOnly = true)
-    public List<CustomerProfileResponse> findAll() {
-        return customerProfileRepository.findAll(Sort.by(Sort.Direction.ASC, "id"))
-                .stream()
-                .map(this::toResponse)
-                .toList();
+    public CustomerProfilePageResponse findAll(int page, int size) {
+        Pageable pageable = createPageable(page, size);
+        return toPageResponse(customerProfileRepository.findAll(pageable));
     }
 
     @Transactional(readOnly = true)
     public CustomerProfileResponse findById(Long id) {
-        CustomerProfile profile = getProfileOrThrow(id);
-        return toResponse(profile);
+        validatePositiveId(id, "id");
+        return toResponse(getProfileOrThrow(id));
     }
 
     @Transactional
     public CustomerProfileResponse replace(Long id, CustomerProfileReplaceRequest request) {
+        validatePositiveId(id, "id");
+        if (request == null) {
+            throw new InvalidRequestException("Request body must not be null");
+        }
         CustomerProfile profile = getProfileOrThrow(id);
 
-        String name = normalizeRequiredText(request.name(), "name", 150);
+        String name = normalizeRequiredText(request.name(), "name", NAME_MIN, NAME_MAX);
         String email = normalizeEmail(request.email());
-        String description = normalizeRequiredText(request.description(), "description", 1000);
+        String description = normalizeRequiredText(request.description(), "description", DESCRIPTION_MIN, DESCRIPTION_MAX);
         Set<String> tags = normalizeTags(request.tags());
 
         ensureEmailAvailable(email, id);
@@ -72,20 +93,20 @@ public class CustomerProfileService {
         profile.setDescription(description);
         profile.setTags(tags);
 
-        CustomerProfile saved = saveProfile(profile);
-        return toResponse(saved);
+        return toResponse(saveProfile(profile));
     }
 
     @Transactional
     public CustomerProfileResponse patch(Long id, CustomerProfilePatchRequest request) {
+        validatePositiveId(id, "id");
         if (request == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Request body must not be null");
+            throw new InvalidRequestException("Request body must not be null");
         }
 
         CustomerProfile profile = getProfileOrThrow(id);
 
         if (request.isNameProvided()) {
-            profile.setName(normalizeRequiredText(request.getName(), "name", 150));
+            profile.setName(normalizeRequiredText(request.getName(), "name", NAME_MIN, NAME_MAX));
         }
 
         if (request.isEmailProvided()) {
@@ -95,44 +116,35 @@ public class CustomerProfileService {
         }
 
         if (request.isDescriptionProvided()) {
-            profile.setDescription(normalizeRequiredText(request.getDescription(), "description", 1000));
+            profile.setDescription(
+                    normalizeRequiredText(request.getDescription(), "description", DESCRIPTION_MIN, DESCRIPTION_MAX)
+            );
         }
 
         if (request.isTagsProvided()) {
             profile.setTags(normalizeTags(request.getTags()));
         }
 
-        CustomerProfile saved = saveProfile(profile);
-        return toResponse(saved);
+        return toResponse(saveProfile(profile));
     }
 
     @Transactional(readOnly = true)
-    public List<CustomerProfileResponse> searchByTag(String tag) {
-        if (tag == null || tag.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "tag query parameter must not be blank");
-        }
-        return customerProfileRepository.findDistinctByTag(tag.trim())
-                .stream()
-                .map(this::toResponse)
-                .toList();
+    public CustomerProfilePageResponse searchByTag(String tag, int page, int size) {
+        String normalizedTag = normalizeRequiredText(tag, "tag", TAG_MIN, TAG_MAX);
+        Pageable pageable = createPageable(page, size);
+        return toPageResponse(customerProfileRepository.findDistinctByTag(normalizedTag, pageable));
     }
 
     private CustomerProfile getProfileOrThrow(Long id) {
         return customerProfileRepository.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND,
-                        "Customer profile not found: " + id
-                ));
+                .orElseThrow(() -> new CustomerProfileNotFoundException(id));
     }
 
     private void ensureEmailAvailable(String normalizedEmail, Long currentProfileId) {
         customerProfileRepository.findByEmailIgnoreCase(normalizedEmail)
                 .filter(existing -> currentProfileId == null || !existing.getId().equals(currentProfileId))
                 .ifPresent(existing -> {
-                    throw new ResponseStatusException(
-                            HttpStatus.CONFLICT,
-                            "Contact email is already in use: " + normalizedEmail
-                    );
+                    throw new DuplicateCustomerProfileEmailException(normalizedEmail);
                 });
     }
 
@@ -140,56 +152,84 @@ public class CustomerProfileService {
         try {
             return customerProfileRepository.saveAndFlush(profile);
         } catch (DataIntegrityViolationException ex) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "Contact email is already in use: " + profile.getEmail(),
-                    ex
-            );
+            throw new DuplicateCustomerProfileEmailException(profile.getEmail(), ex);
         }
     }
 
-    private String normalizeRequiredText(String value, String fieldName, int maxLength) {
+    private Pageable createPageable(int page, int size) {
+        if (page < 0) {
+            throw new InvalidRequestException("page", "page must be at least 0");
+        }
+        if (size < PAGE_SIZE_MIN || size > PAGE_SIZE_MAX) {
+            throw new InvalidRequestException("size", "size must be between 1 and 100");
+        }
+        return PageRequest.of(page, size, Sort.by(Sort.Direction.ASC, "id"));
+    }
+
+    private void validatePositiveId(Long id, String fieldName) {
+        if (id == null || id <= 0) {
+            throw new InvalidRequestException(fieldName, fieldName + " must be a positive number");
+        }
+    }
+
+    private String normalizeRequiredText(String value, String fieldName, int minLength, int maxLength) {
         if (value == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, fieldName + " must not be null");
+            throw new InvalidRequestException(fieldName, fieldName + " must not be null");
         }
         String trimmed = value.trim();
         if (trimmed.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, fieldName + " must not be blank");
+            throw new InvalidRequestException(fieldName, fieldName + " must not be blank");
         }
-        if (trimmed.length() > maxLength) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    fieldName + " must be at most " + maxLength + " characters"
+        if (trimmed.length() < minLength || trimmed.length() > maxLength) {
+            throw new InvalidRequestException(
+                    fieldName,
+                    fieldName + " must be between " + minLength + " and " + maxLength + " characters after trimming"
             );
         }
         return trimmed;
     }
 
     private String normalizeEmail(String value) {
-        String trimmed = normalizeRequiredText(value, "email", 255);
-        return trimmed.toLowerCase(Locale.ROOT);
+        if (value == null) {
+            throw new InvalidRequestException("email", "email must not be null");
+        }
+        if (value.isBlank()) {
+            throw new InvalidRequestException("email", "email must not be blank");
+        }
+        if (value.length() > EMAIL_MAX) {
+            throw new InvalidRequestException("email", "email must be at most " + EMAIL_MAX + " characters");
+        }
+        if (!value.equals(value.trim())) {
+            throw new InvalidRequestException("email", "email must be a valid email address");
+        }
+        return value.toLowerCase(Locale.ROOT);
     }
 
     private Set<String> normalizeTags(List<String> rawTags) {
         if (rawTags == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "tags must not be null");
+            throw new InvalidRequestException("tags", "tags must not be null");
         }
-        if (rawTags.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "tags must contain at least one tag");
+        if (rawTags.size() > TAGS_MAX_COUNT) {
+            throw new InvalidRequestException("tags", "tags must contain at most " + TAGS_MAX_COUNT + " items");
         }
 
         Set<String> normalized = new LinkedHashSet<>();
         Set<String> seenLower = new HashSet<>();
-        for (String tag : rawTags) {
+        for (int i = 0; i < rawTags.size(); i++) {
+            String tag = rawTags.get(i);
+            String fieldKey = "tags[" + i + "]";
             if (tag == null) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "tags must not contain null values");
+                throw new InvalidRequestException(fieldKey, "tags must not contain null values");
             }
             String trimmed = tag.trim();
             if (trimmed.isEmpty()) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "tags must not contain blank values");
+                throw new InvalidRequestException(fieldKey, "tags must not contain blank values");
             }
-            if (trimmed.length() > 100) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "each tag must be at most 100 characters");
+            if (trimmed.length() < TAG_MIN || trimmed.length() > TAG_MAX) {
+                throw new InvalidRequestException(
+                        fieldKey,
+                        "each tag must be between " + TAG_MIN + " and " + TAG_MAX + " characters after trimming"
+                );
             }
             if (seenLower.add(trimmed.toLowerCase(Locale.ROOT))) {
                 normalized.add(trimmed);
@@ -205,6 +245,23 @@ public class CustomerProfileService {
                 profile.getEmail(),
                 profile.getDescription(),
                 List.copyOf(profile.getTags())
+        );
+    }
+
+    private CustomerProfilePageResponse toPageResponse(Page<CustomerProfile> resultPage) {
+        List<CustomerProfileResponse> content = resultPage.getContent()
+                .stream()
+                .map(this::toResponse)
+                .toList();
+        boolean empty = resultPage.getTotalElements() == 0;
+        return new CustomerProfilePageResponse(
+                content,
+                resultPage.getNumber(),
+                resultPage.getSize(),
+                resultPage.getTotalElements(),
+                empty ? 0 : resultPage.getTotalPages(),
+                empty || resultPage.isFirst(),
+                empty || resultPage.isLast()
         );
     }
 }
