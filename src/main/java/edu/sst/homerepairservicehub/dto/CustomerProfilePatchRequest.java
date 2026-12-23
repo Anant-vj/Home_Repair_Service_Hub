@@ -1,7 +1,9 @@
 package edu.sst.homerepairservicehub.dto;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import edu.sst.homerepairservicehub.validation.TrimmedSize;
 import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
 import java.util.List;
@@ -10,23 +12,26 @@ import java.util.List;
  * Partial update payload for CustomerProfile.
  * Omitted JSON fields leave existing values unchanged.
  * Explicitly supplied null values are detected via setter flags and rejected with 400 Bad Request.
+ * Supplying an empty tags array ([]) clears all tags. An empty object ({}) is a valid no-op.
  */
 public class CustomerProfilePatchRequest {
 
-    @Size(max = 150, message = "name must be at most 150 characters")
+    @TrimmedSize(min = 2, max = 100, message = "name must be between 2 and 100 characters after trimming")
     private String name;
     private boolean nameProvided;
 
     @Email(message = "email must be a valid email address")
-    @Size(max = 255, message = "email must be at most 255 characters")
+    @Size(max = 254, message = "email must be at most 254 characters")
     private String email;
     private boolean emailProvided;
 
-    @Size(max = 1000, message = "description must be at most 1000 characters")
+    @TrimmedSize(min = 5, max = 1000, message = "description must be between 5 and 1000 characters after trimming")
     private String description;
     private boolean descriptionProvided;
 
-    private List<String> tags;
+    @Size(max = 10, message = "tags must contain at most 10 items")
+    private List<@NotBlank(message = "tags must not contain blank values")
+            @TrimmedSize(min = 1, max = 40, message = "each tag must be between 1 and 40 characters after trimming") String> tags;
     private boolean tagsProvided;
 
     public String getName() {
